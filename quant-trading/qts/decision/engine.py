@@ -210,9 +210,11 @@ class DecisionEngine:
         x = self.transform.transform(fs.raw[t:t + 1])
         res = {}
         for side, sm in self.models.items():
-            draws = sm.model.sample_proba(x, p.posterior_draws, self.rng)[:, 0, :]
             mean_p = sm.model.predict_proba(x)[0]
             cr, _ = self.cost_r(md, fs, t, side)
+            # full posterior sampling only where the mean EV could pass the threshold (speed)
+            n_draws = p.posterior_draws if mean_p @ sm.class_r - cr >= p.min_ev_r else 40
+            draws = sm.model.sample_proba(x, n_draws, self.rng)[:, 0, :]
             ev_draws = draws @ sm.class_r - cr
             res[side] = dict(p=mean_p, ev=float(mean_p @ sm.class_r - cr), conf=float(np.mean(ev_draws > 0)),
                              dd=float(mean_p @ sm.class_mae), cost=cr, q10=float(np.quantile(ev_draws, 0.1)),
