@@ -10,7 +10,9 @@ Walk bars j = t+1 .. t+H:
   * stop inside bar j                     -> SL (pessimistic: assumed before target)
   * target inside bar j                   -> TP
   * otherwise after H bars                -> TIMEOUT at close_{t+H}
-Class codes: 0 = TP, 1 = SL, 2 = TIMEOUT, -1 = not enough future data.
+Class codes: 0 = TP, 1 = SL, 2 = TIMEOUT, -1 = not known yet (no barrier hit and fewer than H
+future bars). A label is a function of bars t..end_idx only, so it is identical whether computed on
+a prefix of the data or on all of it, once end_idx is inside the prefix (needed for live/paper parity).
 Also returns realised R, MAE/MFE in R, bars held and the label end index
 (needed to purge training samples whose outcome overlaps the test period).
 """
@@ -43,7 +45,7 @@ def triple_barrier(o: np.ndarray, h: np.ndarray, lo: np.ndarray, c: np.ndarray, 
     mfe = np.full(n, np.nan)
     held = np.zeros(n, dtype=int)
     end = np.full(n, n + horizon, dtype=int)
-    for t in range(n - horizon - 1):
+    for t in range(n - 1):
         risk = sl_atr * atr[t]
         if not np.isfinite(risk) or risk <= 0:
             continue
@@ -51,10 +53,11 @@ def triple_barrier(o: np.ndarray, h: np.ndarray, lo: np.ndarray, c: np.ndarray, 
         stop = entry - side * risk
         target = entry + side * tp_atr * atr[t]
         worst = best = 0.0
-        res = TIMEOUT
-        exit_px = c[t + horizon]
+        full = t + horizon < n
+        res = TIMEOUT if full else UNKNOWN
+        exit_px = c[t + horizon] if full else np.nan
         j_end = t + horizon
-        for j in range(t + 1, t + horizon + 1):
+        for j in range(t + 1, min(t + horizon, n - 1) + 1):
             fav = (h[j] - entry) if side > 0 else (entry - lo[j])
             adv = (entry - lo[j]) if side > 0 else (h[j] - entry)
             if j > t + 1 and (o[j] - stop) * side <= 0:  # gapped through the stop
@@ -69,6 +72,8 @@ def triple_barrier(o: np.ndarray, h: np.ndarray, lo: np.ndarray, c: np.ndarray, 
             if (h[j] >= target) if side > 0 else (lo[j] <= target):
                 res, exit_px, j_end = TP, target, j
                 break
+        if res == UNKNOWN:  # no barrier hit yet and the horizon is not over: outcome not known
+            continue
         outcome[t] = res
         r[t] = (exit_px - entry) * side / risk
         mae[t] = worst / risk

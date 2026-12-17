@@ -130,7 +130,7 @@ class StrategyOptimizer:
         split = self.pipeline.split(n)
         base_id = baseline.version_id()
         if not any(v["version_id"] == base_id for v in self.store.versions()):
-            self.registry.register(baseline, None, "approved" if not md.is_synthetic else "candidate", None, "baseline")
+            self.registry.register(baseline, None, "candidate", None, "baseline (not yet gated)")
         base_rep = self.pipeline.run(self.data, baseline, n_trials=max(1, self._trials_so_far()), stress=self.stress)
         self.registry.register(baseline, self.registry.get(base_id)["parent_id"],
                                self.registry.get(base_id)["status"], vars(base_rep), "baseline (re)validated")

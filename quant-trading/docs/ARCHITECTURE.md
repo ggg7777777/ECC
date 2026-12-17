@@ -27,20 +27,21 @@ is stopped, Module B can still analyse history and run research backtests.
 
 | # | Component | Package | Interface |
 |---|-----------|---------|-----------|
-| 1 | Market Data Collector | `qts.data` | `BinanceClient.fetch_klines()`, `load_csv()`, `validate_bars()` → `MarketData` |
+| 1 | Market Data Collector | `qts.data` | `DukascopyClient.fetch_bars()`, `OandaClient.fetch_candles()`, `load_csv()`, `validate_bars()` → `MarketData` (XAU/USD) |
 | 2 | Liquidity Analysis Engine | `qts.analysis.liquidity` | `LiquidityEngine.compute(md) -> FeatureBlock` |
 | 3 | Price Action Engine | `qts.analysis.price_action` | `PriceActionEngine.compute(md) -> FeatureBlock` |
 | 4 | Order Flow Engine | `qts.analysis.order_flow` | `OrderFlowEngine.compute(md) -> FeatureBlock` (mode from `md.capabilities`) |
 | 5 | Market Regime Detector | `qts.regime` | `RegimeDetector.compute(md) -> FeatureBlock` + `GaussianHMM` |
-| 6 | Mathematical Decision Engine | `qts.decision` | `DecisionEngine.fit(features, md)`, `.decide(t) -> Decision` |
-| 7 | Risk Management Engine | `qts.risk` | `RiskManager.check_entry()`, `.size_position()`, `.on_trade_closed()` |
+| 6 | Mathematical Decision Engine | `qts.decision` | `DecisionEngine.analyze(md)`, `.fit(fs, labels, train_end)`, `.decide(md, fs, t) -> Decision` |
+| 7 | Risk Management Engine | `qts.risk` | `RiskManager.check_entry()`, `.size_position()`, `.validate_order()`, `.on_position_closed()` |
 | 8 | Execution Engine | `qts.execution` | `SimulatedBroker` (fills, costs), `validate_order()` |
 | 9 | Trade History Database | `qts.storage` | `TradeStore` (SQLite) |
 | 10 | Error Analysis Engine | `qts.learning.errors` | `ErrorAnalyzer.analyze(trades) -> ErrorReport` |
 | 11 | Strategy Optimization Engine | `qts.learning.optimizer` + `patterns` + `registry` | `StrategyOptimizer.run() -> OptimizationReport` |
-| 12 | Backtesting Engine | `qts.backtest` | `Backtester.run(md, params) -> BacktestResult`, `ValidationPipeline` |
+| 12 | Backtesting Engine | `qts.backtest` | `Backtester(params).run(prepare(md, params)) -> BacktestResult`, `ValidationPipeline` |
 | 13 | Performance Dashboard | `qts.dashboard` | `render_dashboard(...) -> html` |
-| — | Paper trading loop | `qts.paper` | `PaperTrader.step()` |
+| — | Paper trading loop | `qts.paper` | `PaperTrader.step()`: same per-bar code path as the backtester, real data, simulated fills |
+| — | Command line | `qts.cli` | `qts fetch / backtest / validate / learn / activate / dashboard / paper / live` |
 
 Every engine returns a `FeatureBlock`: named NumPy columns aligned to bars,
 with a `meta` dict holding data-quality tags such as `proxy=True`. Engines
@@ -64,7 +65,7 @@ one bar's range).
 A `StrategyParams` JSON document (thresholds, barrier multipliers, regime
 allow-list, exclusion rules, model hyper-parameters) has a content hash as
 its id. The registry stores each version with its parent, status
-(`candidate | active | rejected | retired`), validation report and reason.
+(`candidate | approved | rejected | active | active_research | retired`; a version validated only on synthetic data can at most be `active_research` and is never used for trading), validation report and reason.
 `registry.rollback(version_id)` re-activates any earlier version.
 
 ## Phase status

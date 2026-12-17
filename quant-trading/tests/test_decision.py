@@ -19,7 +19,10 @@ def test_triple_barrier_pessimistic_and_gap():
     assert lb.outcome[0] == SL and lb.r[0] == pytest.approx(-1)
     # t=0 short: entry 100, stop 101, target 98; bar 1 spans 98..103 -> SL first (pessimistic)
     lbs = triple_barrier(o, h, lo, c, a, -1, 2, 1, 3)
-    assert lbs.outcome[0] == SL and lbs.outcome[1] == -1  # t=1 has no complete horizon
+    assert lbs.outcome[0] == SL
+    # t=1 short: entry 100, stop 101 is hit in bar 2 -> resolved early even without a full horizon
+    assert lbs.outcome[1] == SL and lbs.end_idx[1] == 2
+    assert lbs.outcome[4] == -1  # last bar: nothing after it, outcome unknown
     # gap: long from t=0 with horizon 4 would gap at bar 4 open 95 -> r = -5 if still open
     o2 = np.array([100, 100, 100, 100, 95.0, 95])
     h2 = np.array([100.5, 100.5, 100.5, 100.5, 96, 96])
@@ -124,3 +127,26 @@ def test_params_roundtrip_and_version_id():
     q = StrategyParams.from_dict(p.to_dict())
     assert q == p and q.version_id() == p.version_id()
     assert StrategyParams(tp_atr=3).version_id() != p.version_id()
+
+
+def test_triple_barrier_labels_are_prefix_consistent():
+    """A label resolved inside a prefix must equal the label computed on the full series
+    (paper/live trading only ever sees a prefix)."""
+    rng = np.random.default_rng(3)
+    c = 2000 + np.cumsum(rng.normal(0, 1, 400))
+    o = np.r_[c[0], c[:-1]]
+    h = np.maximum(o, c) + rng.random(400)
+    lo = np.minimum(o, c) - rng.random(400)
+    a = np.full(400, 1.5)
+    for side in (1, -1):
+        full = triple_barrier(o, h, lo, c, a, side, 2, 1, 24)
+        for m in (150, 233, 399):
+            part = triple_barrier(o[:m], h[:m], lo[:m], c[:m], a[:m], side, 2, 1, 24)
+            known = part.outcome >= 0
+            assert known.any()
+            assert (part.end_idx[known] < m).all()
+            assert (part.outcome[known] == full.outcome[:m][known]).all()
+            np.testing.assert_allclose(part.r[known], full.r[:m][known])
+            # every full label that resolved inside the prefix is also known there
+            resolved = (full.outcome[:m] >= 0) & (full.end_idx[:m] < m)
+            assert (known[resolved]).all()

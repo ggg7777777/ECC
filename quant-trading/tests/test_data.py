@@ -94,6 +94,10 @@ def test_csv_roundtrip(tmp_path, synth):
     back = load_csv(tmp_path / "x.csv", "XAUUSD", 3600)
     np.testing.assert_allclose(back.close, small.close)
     assert back.ts.tolist() == small.ts.tolist()
+    assert small.quote_agg and set(back.quote_agg) == set(small.quote_agg)  # QUOTES tier survives
+    for k in small.quote_agg:
+        np.testing.assert_allclose(back.quote_agg[k], small.quote_agg[k])
+    assert back.capabilities.tier == small.capabilities.tier
 
 
 def test_validation_flags_bad_bars():

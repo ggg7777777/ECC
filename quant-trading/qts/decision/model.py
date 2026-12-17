@@ -11,8 +11,13 @@ posterior at the MAP (Laplace approximation):
     H_ab = Σ_i x_i x_iᵀ · p_ia (δ_ab − p_ib) + λ I δ_ab
 
 Posterior draws propagate parameter uncertainty into probabilities and
-expected value (Monte Carlo over parameters). Temperature scaling on a
-held-out, later calibration slice corrects over/under-confidence.
+expected value (Monte Carlo over parameters).
+
+Calibration (fitted on a held-out, later slice of the training window):
+    p_cal = softmax(z / T + b),  b_last = 0
+T corrects over/under-confidence; the class offsets b correct the base rates
+(temperature alone pulls probabilities toward uniform and inflates rare classes,
+such as TP, which overstated EV in testing).
 """
 from __future__ import annotations
 
