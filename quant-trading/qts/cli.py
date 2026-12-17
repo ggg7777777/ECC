@@ -79,7 +79,11 @@ def _params(args, store: TradeStore | None = None) -> StrategyParams:
 def cmd_fetch(args) -> None:
     if args.source == "dukascopy":
         from qts.data.dukascopy import DukascopyClient
-        md = DukascopyClient(cache_dir=args.cache).fetch_bars(_parse_dt(args.start), _parse_dt(args.end), args.tf)
+        client = DukascopyClient(cache_dir=args.cache)
+        if args.kind == "candles" and args.tf == 3600:
+            md = client.fetch_hourly_candles(_parse_dt(args.start), _parse_dt(args.end))
+        else:  # ticks: tick-rule delta estimate, but one request per hour of data (slow under rate limits)
+            md = client.fetch_bars(_parse_dt(args.start), _parse_dt(args.end), args.tf)
     else:
         from qts.data.oanda import GRANULARITY, OandaClient
         token = os.environ.get("OANDA_TOKEN")
@@ -211,6 +215,9 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--tf", type=int, default=3600)
     f.add_argument("--out", required=True)
     f.add_argument("--cache", default="data/cache")
+    f.add_argument("--kind", choices=["candles", "ticks"], default="candles",
+                   help="dukascopy: monthly 1h candle files (fast, measured spread, OHLCV delta proxy) or hourly "
+                        "tick files (tick-rule delta estimate, ~1 request per hour of data)")
     f.add_argument("--oanda-env", choices=["practice", "live"], default="practice")
     f.set_defaults(func=cmd_fetch)
 

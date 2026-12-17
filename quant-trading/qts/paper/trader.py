@@ -38,7 +38,7 @@ from qts.storage.db import TradeRecord, TradeStore
 
 log = logging.getLogger(__name__)
 
-Fetcher = Callable[[int | None], MarketData]
+Fetcher = Callable[[int | None], "MarketData | None"]
 """fetch(since_ts_ms) -> closed bars with ts >= since_ts_ms (full history when None)."""
 
 
@@ -284,13 +284,24 @@ class PaperTrader:
 
 # ---------------------------------------------------------------------- real-data fetchers
 def dukascopy_fetcher(client, timeframe_sec: int = 3600, history_days: int = 400) -> Fetcher:
-    """Closed bars only: the current, still-forming bar is never requested."""
-    def fetch(since_ms: int | None) -> MarketData:
+    """Closed bars only: the current, still-forming bar is never requested. For 1h bars the
+    history comes from candle files (few requests under Dukascopy's rate limit) and new hours
+    from tick files. An empty range (weekend, hour not closed yet) means no new data, not an outage."""
+    from qts.data.http import NoDataError
+
+    def fetch(since_ms: int | None) -> MarketData | None:
         now = datetime.now(timezone.utc)
         end = datetime.fromtimestamp((int(now.timestamp()) // timeframe_sec) * timeframe_sec, tz=timezone.utc)
         start = (datetime.fromtimestamp(since_ms / 1000, tz=timezone.utc) if since_ms is not None
                  else end - timedelta(days=history_days))
-        return client.fetch_bars(start, end, timeframe_sec)
+        if start >= end:
+            return None
+        try:
+            if timeframe_sec == 3600:
+                return client.fetch_hourly_series(start, end)
+            return client.fetch_bars(start, end, timeframe_sec)
+        except NoDataError:
+            return None
     return fetch
 
 

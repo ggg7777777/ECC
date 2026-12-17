@@ -2,6 +2,6 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-data/cache/
+data/
 runs/
 *.sqlite

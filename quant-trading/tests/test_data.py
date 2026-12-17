@@ -131,3 +131,105 @@ def test_instrument_calendar():
     assert rollover_crossings(ms(2024, 1, 8, 12), ms(2024, 1, 11, 12)) == 5
     assert XAUUSD.round_lots(0.237) == pytest.approx(0.23)
     assert XAUUSD.pnl_usd(2000, 2001, 1.0, 1) == pytest.approx(100.0)
+
+
+def _candle_payload(month_start, hours, base, spread=0.0):
+    dt = np.dtype([("t", ">u4"), ("o", ">u4"), ("c", ">u4"), ("l", ">u4"), ("h", ">u4"), ("v", ">f4")])
+    rec = np.zeros(len(hours), dtype=dt)
+    for i, h in enumerate(hours):
+        px = base + i
+        rec[i] = (h * 3600, (px + spread) * 1000, (px + 0.5 + spread) * 1000, (px - 1 + spread) * 1000,
+                  (px + 1 + spread) * 1000, 0.0 if h >= 24 * 2 and h < 24 * 2 + 3 else 1.5)
+    return lzma.compress(rec.tobytes(), format=lzma.FORMAT_ALONE)
+
+
+def test_dukascopy_hourly_candles_mid_spread_and_closed_hours(tmp_path):
+    from datetime import datetime, timezone
+    # March 2024: the 1st is a Friday. Hours 0..71 cover Fri 00:00 UTC .. Sun 23:00 UTC.
+    hours = list(range(72))
+    calls = []
+
+    def transport(url, params, headers):
+        calls.append(url)
+        if "/2024/02/BID_candles_hour_1" in url:
+            return 200, _candle_payload(0, hours, 2000.0)
+        if "/2024/02/ASK_candles_hour_1" in url:
+            return 200, _candle_payload(0, hours, 2000.0, spread=0.3)
+        return 404, b""
+
+    c = DukascopyClient(transport=transport, cache_dir=tmp_path)
+    md = c.fetch_hourly_candles(datetime(2024, 3, 1), datetime(2024, 3, 4))
+    assert all("/2024/02/" in u for u in calls)  # zero-based month
+    assert md.source.startswith("dukascopy-candles") and not md.is_synthetic
+    np.testing.assert_allclose(md.quote_agg["spread_mean"], 0.3, atol=1e-6)
+    np.testing.assert_allclose(md.open[0], 2000.15, atol=1e-6)  # mid of bid 2000 and ask 2000.3
+    # the weekend (Fri 21:00 UTC .. Sun 22:00 UTC in March, before US DST) is dropped
+    from qts.core.instrument import is_market_open
+    assert all(is_market_open(int(t)) or is_market_open(int(t) + 3_599_999) for t in md.ts)
+    assert len(md) < 72
+    # no tick-rule delta from candles -> order flow falls back to the OHLCV proxy, spread kept
+    from qts.analysis.order_flow import OrderFlowEngine
+    from qts.core.types import OrderFlowTier
+    assert OrderFlowEngine().delta(md)[1] == OrderFlowTier.OHLCV
+    # second call is served from the cache
+    n_calls = len(calls)
+    c.fetch_hourly_candles(datetime(2024, 3, 1), datetime(2024, 3, 4))
+    assert len(calls) == n_calls
+
+
+def _minute_payload(minutes, base, spread=0.0):
+    dt = np.dtype([("t", ">u4"), ("o", ">u4"), ("c", ">u4"), ("l", ">u4"), ("h", ">u4"), ("v", ">f4")])
+    rec = np.zeros(len(minutes), dtype=dt)
+    for i, m in enumerate(minutes):
+        px = base + spread
+        rec[i] = (m * 60, px * 1000, (px + 0.1) * 1000, (px - 0.2) * 1000, (px + 0.3) * 1000, 1.0)
+    return lzma.compress(rec.tobytes(), format=lzma.FORMAT_ALONE)
+
+
+def test_dukascopy_hourly_series_stitches_sources_with_uniform_columns(tmp_path):
+    seen = {"month": 0, "minute": 0, "tick": 0}
+
+    def transport(url, params, headers):
+        if "_candles_hour_1" in url:
+            seen["month"] += 1
+            return 200, _candle_payload(0, list(range(24 * 29)), 2000.0, 0.3 if "ASK" in url else 0.0)
+        if "_candles_min_1" in url:
+            seen["minute"] += 1
+            if "/2024/02/05/" in url:
+                return 404, b""  # Tuesday's day file not published yet -> tick fallback
+            return 200, _minute_payload(range(0, 24 * 60, 7), 2050.0, 0.4 if "ASK" in url else 0.0)
+        seen["tick"] += 1
+        return 200, make_bi5([(0, 2060500, 2060250, 1.0, 1.0), (1000, 2060600, 2060300, 1.0, 1.0)])
+
+    c = DukascopyClient(transport=transport, cache_dir=tmp_path)
+    md = c.fetch_hourly_series(datetime(2024, 2, 26), datetime(2024, 3, 6, 4))
+    assert seen["month"] == 2 and seen["minute"] > 0 and seen["tick"] > 0
+    assert set(md.quote_agg) == {"spread_mean", "spread_max"}  # no tick_rule_delta in any segment
+    assert (np.diff(md.ts) > 0).all() and (md.ts % 3_600_000 == 0).all()
+    assert md.ts[-1] < ms(2024, 3, 6, 4)
+    from qts.core.instrument import is_market_open
+    assert all(is_market_open(int(t)) or is_market_open(int(t) + 3_599_999) for t in md.ts)
+    # minute-candle hours: spread = ask - bid = 0.4; tick hours: 0.25..0.30
+    march4 = (md.ts >= ms(2024, 3, 4)) & (md.ts < ms(2024, 3, 5))
+    np.testing.assert_allclose(md.quote_agg["spread_mean"][march4], 0.4, atol=1e-6)
+    march5 = (md.ts >= ms(2024, 3, 5)) & (md.ts < ms(2024, 3, 6))
+    assert march5.sum() > 0 and (md.quote_agg["spread_mean"][march5] < 0.35).all()
+
+
+def test_recent_missing_hour_is_not_cached_as_empty(tmp_path):
+    from datetime import timedelta
+    calls = []
+
+    def transport(url, params, headers):
+        calls.append(url)
+        return 404, b""
+
+    c = DukascopyClient(transport=transport, cache_dir=tmp_path)
+    recent = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+    c.fetch_hour(recent)
+    c.fetch_hour(recent)
+    assert len(calls) == 2  # asked again: it may be published later
+    old = datetime(2024, 3, 5, 22, tzinfo=timezone.utc)
+    c.fetch_hour(old)
+    c.fetch_hour(old)
+    assert len(calls) == 3  # old empty hour is settled and cached
