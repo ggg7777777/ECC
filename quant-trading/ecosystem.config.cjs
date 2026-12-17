@@ -17,7 +17,7 @@ module.exports = {
       restart_delay: 60000, // a crash loop must not hammer Dukascopy's rate limit
       max_restarts: 10,
       kill_timeout: 15000, // time for shutdown() to store trades waiting for post-exit bars
-      env: { PYTHONUNBUFFERED: '1' },
+      env: { PYTHONUNBUFFERED: '1' }
     },
     {
       // Rebuilds runs/paper.html from the paper run every 5 minutes.
@@ -28,7 +28,7 @@ module.exports = {
       interpreter: node,
       autorestart: true,
       restart_delay: 10000,
-      env: { PYTHONUNBUFFERED: '1' },
+      env: { PYTHONUNBUFFERED: '1' }
     },
     {
       // Serves runs/ (paper.html, latest/dashboard.html) on localhost only.
@@ -39,7 +39,7 @@ module.exports = {
       interpreter: node,
       autorestart: true,
       restart_delay: 5000,
-      env: { PYTHONUNBUFFERED: '1' },
-    },
-  ],
+      env: { PYTHONUNBUFFERED: '1' }
+    }
+  ]
 };
