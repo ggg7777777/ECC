@@ -11,10 +11,12 @@ independent engines:
   The optimizer never changes the live strategy without OOS, walk-forward, Monte Carlo,
   stress and Deflated Sharpe validation, and keeps every version for rollback.
 
-> **Status: no real-market result exists yet.** The sandbox this was built in cannot
-> reach any market-data host, so every number produced so far comes from synthetic data
-> and only checks that the pipeline works. Live trading is not implemented: there is no
-> broker adapter, and `qts live` prints the go-live checklist instead.
+> **Status: no real-market result exists yet.** In the sandbox this was built in, Dukascopy
+> rate-limits bulk downloads. The real-data path was verified on one month (January 2020),
+> but every performance number produced so far comes from synthetic data and only checks
+> that the pipeline works. Run `qts fetch` from your own machine to get history.
+> Live trading is not implemented: there is no broker adapter, and `qts live` prints the
+> go-live checklist instead.
 
 ## Install
 
@@ -29,8 +31,9 @@ Requires Python ≥ 3.11, NumPy and SciPy. No pandas, scikit-learn or deep learn
 ## Use
 
 ```bash
-# 1. real data: Dukascopy ticks -> 1h bars with measured spread (free, no key)
-qts fetch --source dukascopy --start 2022-01-01 --end 2024-12-31 --out data/xau_h1.csv
+# 1. real data: Dukascopy monthly bid/ask candles -> 1h mid bars with measured spread (free, no key)
+#    (raise --min-interval if Dukascopy answers HTTP 429; --kind ticks adds a tick-rule delta, but is slow)
+qts fetch --source dukascopy --start 2020-01-01 --end 2025-01-01 --out data/xau_h1.csv
 
 # 2. walk-forward backtest -> trades in qts.sqlite, runs/latest/dashboard.html
 qts backtest --data data/xau_h1.csv

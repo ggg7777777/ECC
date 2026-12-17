@@ -22,3 +22,18 @@ Other fixes during phase 8:
   `.meta.json` provenance sidecar.
 * The optimizer registered an ungated baseline as `approved` on real data. It now starts
   as `candidate`, and only `qts validate` (the gate) approves it.
+
+## Real data (after phase 8)
+
+* The sandbox network was opened to Dukascopy and OANDA practice. Dukascopy's per-IP rate
+  limit blocks bulk downloads from the shared sandbox egress. The real-data path was
+  verified on January 2020 (see DATA_AUDIT.md), but no real-data backtest or validation
+  has been run.
+* Fixes made while working against the live source:
+  * a rate-limit-safe transport (throttle, back-off, Retry-After);
+  * the monthly candle-file history path (2 requests per month);
+  * a stitched hourly series for paper-trading warm-up;
+  * per-hour tick aggregation, so memory stays flat;
+  * `NoDataError`, so a weekend is no longer reported as a lost connection;
+  * no caching of unpublished recent hours;
+  * no over-fetching at month boundaries.

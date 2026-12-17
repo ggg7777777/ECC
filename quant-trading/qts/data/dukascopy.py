@@ -146,10 +146,11 @@ def _concat_bars(parts: list[MarketData]) -> MarketData:
 
 
 class DukascopyClient:
-    def __init__(self, transport: RawTransport | None = None, cache_dir: str | Path | None = None) -> None:
+    def __init__(self, transport: RawTransport | None = None, cache_dir: str | Path | None = None,
+                 min_interval: float = 4.0) -> None:
         # Dukascopy rate-limits hard (HTTP 429, then connection resets for minutes after a burst;
         # observed ~10-20 files/min): space requests out and back off long.
-        self.get = transport or urllib_transport(min_interval=4.0, backoff=10.0, retries=8)
+        self.get = transport or urllib_transport(min_interval=min_interval, backoff=10.0, retries=8)
         self.cache = Path(cache_dir) if cache_dir else None
 
     # -------------------------------------------------- bulk history: monthly hourly candles
@@ -179,8 +180,9 @@ class DukascopyClient:
         start = start.replace(tzinfo=timezone.utc)
         end = end.replace(tzinfo=timezone.utc)
         y, m = start.year, start.month
+        last = end - timedelta(milliseconds=1)  # an end on a month boundary excludes that month
         parts = []
-        while (y, m) <= (end.year, end.month):
+        while (y, m) <= (last.year, last.month):
             bid = self.month_candles(y, m, "BID")
             ask = self.month_candles(y, m, "ASK")
             if len(bid["ts"]) and len(ask["ts"]):

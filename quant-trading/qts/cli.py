@@ -79,7 +79,7 @@ def _params(args, store: TradeStore | None = None) -> StrategyParams:
 def cmd_fetch(args) -> None:
     if args.source == "dukascopy":
         from qts.data.dukascopy import DukascopyClient
-        client = DukascopyClient(cache_dir=args.cache)
+        client = DukascopyClient(cache_dir=args.cache, min_interval=args.min_interval)
         if args.kind == "candles" and args.tf == 3600:
             md = client.fetch_hourly_candles(_parse_dt(args.start), _parse_dt(args.end))
         else:  # ticks: tick-rule delta estimate, but one request per hour of data (slow under rate limits)
@@ -215,6 +215,8 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--tf", type=int, default=3600)
     f.add_argument("--out", required=True)
     f.add_argument("--cache", default="data/cache")
+    f.add_argument("--min-interval", type=float, default=4.0,
+                   help="seconds between Dukascopy requests (raise it if the source rate-limits)")
     f.add_argument("--kind", choices=["candles", "ticks"], default="candles",
                    help="dukascopy: monthly 1h candle files (fast, measured spread, OHLCV delta proxy) or hourly "
                         "tick files (tick-rule delta estimate, ~1 request per hour of data)")

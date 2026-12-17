@@ -159,6 +159,8 @@ def test_dukascopy_hourly_candles_mid_spread_and_closed_hours(tmp_path):
 
     c = DukascopyClient(transport=transport, cache_dir=tmp_path)
     md = c.fetch_hourly_candles(datetime(2024, 3, 1), datetime(2024, 3, 4))
+    c.fetch_hourly_candles(datetime(2024, 3, 1), datetime(2024, 4, 1))  # month-boundary end
+    assert not any("/2024/03/" in u for u in calls)  # April (zero-based 03) never requested
     assert all("/2024/02/" in u for u in calls)  # zero-based month
     assert md.source.startswith("dukascopy-candles") and not md.is_synthetic
     np.testing.assert_allclose(md.quote_agg["spread_mean"], 0.3, atol=1e-6)

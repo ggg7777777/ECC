@@ -38,25 +38,37 @@ fixes are at 10:30 and 15:00 London.
 
 | Source | Access | Historical? | What it gives | Used as |
 |--------|--------|-------------|---------------|---------|
-| Dukascopy datafeed (`datafeed.dukascopy.com`, hourly `.bi5` tick files) | free, no key | yes, back to ~2003 | bid/ask ticks with LP volumes | **primary research source**. Bars from mid prices, measured spread per bar, tick-rule delta estimate (`QUOTES` tier) |
+| Dukascopy monthly 1h candle files (`{SIDE}_candles_hour_1.bi5`) | free, no key | yes, back to ~2003 | bid and ask OHLC + volume per hour | **bulk history** (2 requests per month): mid bars, measured spread, OHLCV-proxy delta |
+| Dukascopy hourly tick files (`{HH}h_ticks.bi5`) | free, no key | yes | bid/ask ticks with LP volumes | recent hours and paper trading; tick-rule delta estimate (`QUOTES` tier), one request per hour of data |
 | OANDA v20 REST (`api-fxpractice.oanda.com`) | free demo token | yes (candles) | bid/mid/ask candles, tick volume, order-book and position-book snapshots (every 20 min, one broker's clients only) | paper-trading feed; spread per bar; book snapshots as broker sentiment, not market depth |
 | CSV import | file | any | OHLCV plus optional `q_*` quote columns | any vendor; provenance kept in a `.meta.json` sidecar |
 | CME COMEX GC (DataMine / vendor exports) | paid | yes | real trades with aggressor side | optional `TRADES` tier; different instrument (basis risk) |
 
 ### Network status in this environment
 
-The sandbox proxy only allows package registries and code hosts. Dukascopy and OANDA
-are not on the allowlist (earlier exchange hosts returned proxy HTTP 403), so **no
-real XAU/USD data has been downloaded in this environment**. Consequences:
+`datafeed.dukascopy.com` and `api-fxpractice.oanda.com` were added to this sandbox's
+network allowlist during phase 8. What happened next:
 
-* The collectors (`qts/data/dukascopy.py`, `qts/data/oanda.py`) are implemented against
-  the published formats (bi5 = LZMA-compressed `>IIIff` records, month zero-based; v20 JSON),
-  with an injectable HTTP transport. Their tests use payloads built to that format,
-  **not** downloaded data.
-* No result in this repository is a claim about real market performance. Every
-  number so far comes from `qts/data/synthetic.py`. That data is tagged
-  `source="synthetic"`, and reports, the CLI and the dashboard print a banner saying so.
-  The registry refuses to activate a synthetic-validated version for trading.
+* **Dukascopy answers, but rate-limits the sandbox's shared egress hard.** A few requests
+  get through, then HTTP 429, then connection resets for minutes. A 5-year download
+  managed 3 files in about 20 minutes. Real files fetched so far: hourly tick files for
+  2024-03-04..05 and the January 2020 monthly candle files.
+* The real-data path was checked end to end on January 2020 (502 hourly bars, closes
+  1518–1599 USD, median spread 0.27 USD). Results: decoding, validation (clean; the only
+  soft flags are the daily 17:00 NY breaks), every analysis engine (all features finite),
+  and the OHLCV-proxy tier label. One month is too short to train the model, so **no
+  real-data backtest exists yet**.
+* OANDA needs a practice-account token. None was configured in this session.
+* To get real results, run `qts fetch --source dukascopy --start 2020-01-01 --end 2025-01-01
+  --out data/xau_h1.csv` from a machine with its own IP (Dukascopy's limit is per IP;
+  use `--min-interval` if you hit 429s). Then run `qts validate` and `qts learn` on that file.
+* The collectors are tested offline against payloads built to the documented formats
+  (bi5 ticks `>IIIff`, candles `>IIIIIf`, month zero-based). The candle format was
+  confirmed on a real file.
+* Every number in the test suite and the phase log comes from `qts/data/synthetic.py`.
+  That data is tagged `source="synthetic"`, and reports, the CLI and the dashboard print
+  a banner saying so. The registry refuses to activate a synthetic-validated version
+  for trading.
 
 ## Order flow capability tiers
 
