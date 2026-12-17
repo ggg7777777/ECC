@@ -76,6 +76,8 @@ class Decision:
     confidence_short: float
     expected_return_r: float
     expected_drawdown_r: float
+    ev_lower_r: float                 # 10th percentile of the posterior EV draws (chosen side)
+    ev_second_moment_r: float         # E[R^2] for Kelly sizing
     risk_reward: float
     cost_r: float
     stop_distance: float              # USD per oz
@@ -154,7 +156,7 @@ class DecisionEngine:
             m = BayesianSoftmax(3, p.l2).fit(X[:cut], y[:cut])
             raw = calibration_report(m.predict_proba(X[cut:]), y[cut:])
             T = m.calibrate_temperature(X[cut:], y[cut:])
-            cal = calibration_report(m.predict_proba(X[cut:]), y[cut:], T)
+            cal = calibration_report(m.predict_proba(X[cut:]), y[cut:], T)  # in-sample for the calibrator
             r, mae = lb.r[idx], lb.mae_r[idx]
             class_r = np.array([np.nanmean(r[y == k]) if np.any(y == k) else 0.0 for k in (TP, SL, TIMEOUT)])
             class_mae = np.array([np.nanmean(mae[y == k]) if np.any(y == k) else 0.0 for k in (TP, SL, TIMEOUT)])
@@ -202,7 +204,8 @@ class DecisionEngine:
         if not self.ready or t < WARMUP:
             return Decision(action="none", prob_long=np.nan, prob_short=np.nan, prob_no_trade=1.0,
                             ev_long_r=np.nan, ev_short_r=np.nan, confidence_long=0.0, confidence_short=0.0,
-                            expected_return_r=0.0, expected_drawdown_r=0.0, cost_r=np.nan,
+                            expected_return_r=0.0, expected_drawdown_r=0.0, ev_lower_r=np.nan,
+                            ev_second_moment_r=np.nan, cost_r=np.nan,
                             reasons=["model not trained"], **base)
         x = self.transform.transform(fs.raw[t:t + 1])
         res = {}
@@ -212,7 +215,8 @@ class DecisionEngine:
             cr, _ = self.cost_r(md, fs, t, side)
             ev_draws = draws @ sm.class_r - cr
             res[side] = dict(p=mean_p, ev=float(mean_p @ sm.class_r - cr), conf=float(np.mean(ev_draws > 0)),
-                             dd=float(mean_p @ sm.class_mae), cost=cr)
+                             dd=float(mean_p @ sm.class_mae), cost=cr, q10=float(np.quantile(ev_draws, 0.1)),
+                             m2=float(mean_p @ (sm.class_r - cr) ** 2))
         L, S = res[1], res[-1]
         best = 1 if L["ev"] >= S["ev"] else -1
         b = res[best]
@@ -238,7 +242,8 @@ class DecisionEngine:
             action=action, prob_long=float(L["p"][TP]), prob_short=float(S["p"][TP]),
             prob_no_trade=1 - max(L["conf"], S["conf"]),
             ev_long_r=L["ev"], ev_short_r=S["ev"], confidence_long=L["conf"], confidence_short=S["conf"],
-            expected_return_r=b["ev"], expected_drawdown_r=b["dd"], cost_r=b["cost"], reasons=reasons, **base)
+            expected_return_r=b["ev"], expected_drawdown_r=b["dd"], ev_lower_r=b["q10"],
+            ev_second_moment_r=b["m2"], cost_r=b["cost"], reasons=reasons, **base)
 
     def calibration_summary(self) -> dict[str, dict[str, float]]:
         return {("long" if s == 1 else "short"): {

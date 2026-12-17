@@ -39,6 +39,7 @@ class BayesianSoftmax:
         self.W: np.ndarray | None = None
         self.cov: np.ndarray | None = None
         self.temperature = 1.0
+        self.bias = np.zeros(n_classes)  # calibration offsets (last class fixed at 0)
 
     @staticmethod
     def _design(X: np.ndarray) -> np.ndarray:
@@ -76,31 +77,45 @@ class BayesianSoftmax:
         H += np.diag((self.l2 * mask).ravel() + 1e-6)
         self.cov = np.linalg.inv(H)
         self.cov = 0.5 * (self.cov + self.cov.T)
+        self._chol = np.linalg.cholesky(self.cov + 1e-12 * np.eye(len(self.cov)))
         return self
 
     def logits(self, X: np.ndarray) -> np.ndarray:
         return self._logits(self._design(X), self.W)
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
-        return softmax(self.logits(X) / self.temperature, axis=1)
+        return softmax(self.logits(X) / self.temperature + self.bias, axis=1)
 
     def sample_proba(self, X: np.ndarray, n_draws: int, rng: np.random.Generator) -> np.ndarray:
         """Posterior predictive draws, shape (n_draws, n, K)."""
         d, K1 = self.W.shape
-        L = np.linalg.cholesky(self.cov + 1e-12 * np.eye(len(self.cov)))
+        L = self._chol
         draws = self.W.ravel()[None, :] + rng.standard_normal((n_draws, d * K1)) @ L.T
         Xd = self._design(X)
         z = np.einsum("nd,sdk->snk", Xd, draws.reshape(n_draws, d, K1))
         logits = np.concatenate([z, np.zeros(z.shape[:2] + (1,))], axis=2)
-        return softmax(logits / self.temperature, axis=2)
+        return softmax(logits / self.temperature + self.bias, axis=2)
 
     def calibrate_temperature(self, X: np.ndarray, y: np.ndarray) -> float:
+        """Fit temperature T and per-class offsets b on held-out data: p = softmax(z / T + b).
+
+        Pure temperature scaling pulls probabilities towards uniform, which
+        inflates rare classes (e.g. TP at 2R) when classes are imbalanced; the
+        offsets restore the held-out class frequencies (vector-scaling lite).
+        """
         logits = self.logits(X)
+        K1 = self.K - 1
+        idx = np.arange(len(y))
 
-        def nll(T: float) -> float:
-            return -float(np.sum(log_softmax(logits / T, axis=1)[np.arange(len(y)), y]))
+        def nll(theta: np.ndarray) -> float:
+            T = np.exp(theta[0])
+            b = np.concatenate([theta[1:], [0.0]])
+            return -float(np.sum(log_softmax(logits / T + b, axis=1)[idx, y]))
 
-        self.temperature = float(optimize.minimize_scalar(nll, bounds=(0.5, 5.0), method="bounded").x)
+        res = optimize.minimize(nll, np.zeros(1 + K1), method="L-BFGS-B",
+                                bounds=[(np.log(0.5), np.log(10.0))] + [(-3.0, 3.0)] * K1)
+        self.temperature = float(np.exp(res.x[0]))
+        self.bias = np.concatenate([res.x[1:], [0.0]])
         return self.temperature
 
 

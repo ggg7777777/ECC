@@ -14,7 +14,21 @@ from __future__ import annotations
 
 import numpy as np
 
+from qts.core.instrument import is_market_open
 from qts.core.types import MarketData
+
+
+def market_timestamps(n: int, timeframe_sec: int, start_ms: int = 1_704_067_200_000) -> np.ndarray:
+    """n bar-open times on the XAUUSD trading calendar (weekends and rollover break skipped)."""
+    out = np.empty(n, dtype=np.int64)
+    step = timeframe_sec * 1000
+    t, i = start_ms, 0
+    while i < n:
+        if is_market_open(t):
+            out[i] = t
+            i += 1
+        t += step
+    return out
 
 
 def generate(n: int = 5000, seed: int = 7, timeframe_sec: int = 3600, start_price: float = 2000.0,
@@ -71,7 +85,7 @@ def generate(n: int = 5000, seed: int = 7, timeframe_sec: int = 3600, start_pric
         tb[t] = np.clip(share, 0.02, 0.98) * vol
         price = close
         var = omega + alpha * ((r - mu) / mult) ** 2 + beta * var  # standardised shock keeps GARCH stationary
-    ts = (1_600_000_000_000 + np.arange(n) * timeframe_sec * 1000).astype(np.int64)
+    ts = market_timestamps(n, timeframe_sec)
     md = MarketData(
         symbol="XAUUSD", timeframe_sec=timeframe_sec, ts=ts, open=o, high=h, low=lo, close=c, volume=v,
         taker_buy_volume=tb if with_taker_volume else None,

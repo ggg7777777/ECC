@@ -158,7 +158,9 @@ class RiskConfig:
     max_open_positions: int = 3
     max_trades_per_day: int = 12
     max_leverage: float = 3.0
-    max_correlated_exposure: float = 1.5  # sum of |w_i w_j rho_ij| in units of equity
+    max_open_risk: float = 0.015          # total risk at stops across open XAUUSD positions (rho = 1)
+    flat_before_weekend: bool = True      # close positions before the Friday 17:00 New York close
+    max_spread_usd: float = 1.5           # no new entries when the measured spread is wider
     cooldown_bars_after_loss: int = 3     # no re-entry same symbol after a loss
     consecutive_loss_limit: int = 4
     consecutive_loss_pause_bars: int = 48
