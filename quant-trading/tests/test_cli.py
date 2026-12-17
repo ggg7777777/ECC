@@ -38,3 +38,25 @@ def test_csv_keeps_synthetic_provenance(tmp_path, capsys):
     back = _load(args)
     assert back.is_synthetic  # the sidecar keeps provenance: synthetic never comes back as "real"
     assert back.quote_agg  # spread columns kept
+
+
+def test_paper_dashboard_from_paper_run(tmp_path):
+    from test_paper import P, ReplayFeed, _now
+
+    from qts.paper.trader import PaperTrader
+    db = str(tmp_path / "p.sqlite")
+    md = generate(840, seed=6)
+    feed = ReplayFeed(md, 820)
+    pt = PaperTrader(P, feed, TradeStore(db), allow_synthetic=True, run_id="paper-t")
+    for _ in range(5):
+        pt.step(_now(feed))
+    out = tmp_path / "paper.html"
+    main(["dashboard", "--source", "paper", "--db", db, "--out", str(out)])
+    page = out.read_text()
+    assert "Live status" in page and "SYNTHETIC DATA" in page  # paper-synthetic-test is never shown as real
+    assert "paper-t" in page and "SELF-LEARNING REPORT" in page
+
+
+def test_dashboard_without_reports_fails_once_mode(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["dashboard", "--source", "paper", "--db", str(tmp_path / "e.sqlite"), "--out", str(tmp_path / "x.html")])

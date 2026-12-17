@@ -272,14 +272,58 @@ class PaperTrader:
 
     def run(self, poll_sec: float = 60.0, max_steps: int | None = None,
             sleep: Callable[[float], None] = time.sleep) -> None:
+        """Poll until max_steps or a stop signal. SIGINT/SIGTERM end the loop. Further signals
+        during shutdown are ignored (process managers such as PM2 signal the whole process tree,
+        so a second SIGINT usually follows), so trades waiting for post-exit bars are not lost."""
         steps = 0
+        restore = _stop_on_sigterm()
         try:
             while max_steps is None or steps < max_steps:
                 self.step()
                 steps += 1
                 sleep(poll_sec)
+        except KeyboardInterrupt:
+            log.warning("[Paper] stop requested: saving state")
         finally:
-            self.shutdown()
+            _ignore_stop_signals()
+            try:
+                self.shutdown()
+            finally:
+                restore()
+        log.warning("[Paper] stopped cleanly after %d steps", steps)
+
+
+def _in_main_thread() -> bool:
+    import threading
+    return threading.current_thread() is threading.main_thread()
+
+
+def _stop_on_sigterm() -> Callable[[], None]:
+    """SIGINT/SIGTERM end the loop once (as KeyboardInterrupt) and are ignored from then on.
+    Returns a function that restores the previous handlers."""
+    import signal
+    if not _in_main_thread():
+        return lambda: None
+    old = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+
+    def on_stop(signum, frame):
+        _ignore_stop_signals()  # first thing: a second signal (tree kill) must not interrupt the cleanup
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGINT, on_stop)
+    signal.signal(signal.SIGTERM, on_stop)
+
+    def restore() -> None:
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
+    return restore
+
+
+def _ignore_stop_signals() -> None:
+    import signal
+    if _in_main_thread():
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
 
 # ---------------------------------------------------------------------- real-data fetchers

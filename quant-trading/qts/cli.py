@@ -160,15 +160,54 @@ def _latest(store: TradeStore, kind: str) -> dict | None:
     return reps[-1]["body"] if reps else None
 
 
-def cmd_dashboard(args) -> None:
-    store = TradeStore(args.db)
+def _backtest_page(store: TradeStore) -> str | None:
     bt = _latest(store, "backtest")
     if bt is None:
-        sys.exit("no backtest report in the DB; run `qts backtest` first")
-    page = render_dashboard(bt["metrics"], bt["meta"], bt["equity"], bt["ts"], None, store.versions(),
+        return None
+    return render_dashboard(bt["metrics"], bt["meta"], bt["equity"], bt["ts"], None, store.versions(),
                             _latest(store, "self_learning"))
-    Path(args.out).write_text(page)
-    print(f"wrote {args.out}")
+
+
+def _paper_page(store: TradeStore) -> str | None:
+    """Latest paper run: equity from its per-step status reports, statistics from its stored trades."""
+    import numpy as np
+    from qts.backtest.metrics import compute_metrics
+    reps = store.reports("paper_status")
+    if not reps:
+        return None
+    run = reps[-1]["body"]["run_id"]
+    rows = [r for r in reps if r["body"]["run_id"] == run]
+    points = {int(r["body"]["last_bar_ts"]): float(r["body"]["equity"]) for r in rows}
+    ts = sorted(points)
+    eq = np.array([points[t] for t in ts])
+    last = rows[-1]["body"]
+    metrics = compute_metrics(store.trades(run_id=run), eq, np.array(ts, dtype=np.int64),
+                              RiskConfig().initial_equity)
+    meta = {"mode": last["mode"], "synthetic": last["mode"] != "paper",
+            "strategy_version": rows[-1]["strategy_version"], "data_source": f"live feed (run {run})",
+            "order_flow_tier": "see DATA_AUDIT.md"}
+    return render_dashboard(metrics, meta, list(eq), ts, None, store.versions(), _latest(store, "self_learning"),
+                            title="XAU/USD Quant System: paper trading", status=last)
+
+
+def cmd_dashboard(args) -> None:
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    while True:
+        store = TradeStore(args.db)
+        page = _paper_page(store) if args.source == "paper" else _backtest_page(store)
+        if page is not None:
+            tmp = out.with_suffix(".tmp")
+            tmp.write_text(page)
+            tmp.replace(out)  # atomic: a browser never reads a half-written page
+            print(f"wrote {out}", flush=True)
+        elif not args.every:
+            sys.exit(f"no {args.source} report in the DB yet; run `qts {args.source}` first")
+        else:
+            print(f"no {args.source} report in the DB yet; retrying in {args.every}s", flush=True)
+        if not args.every:
+            return
+        time.sleep(args.every)
 
 
 def cmd_paper(args) -> None:
@@ -248,6 +287,8 @@ def build_parser() -> argparse.ArgumentParser:
     d = sub.add_parser("dashboard")
     d.add_argument("--db", default="qts.sqlite")
     d.add_argument("--out", default="runs/dashboard.html")
+    d.add_argument("--source", choices=["backtest", "paper"], default="backtest")
+    d.add_argument("--every", type=float, default=0, help="regenerate every N seconds (0 = once)")
     d.set_defaults(func=cmd_dashboard)
 
     pp = sub.add_parser("paper")

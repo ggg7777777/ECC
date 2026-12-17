@@ -83,9 +83,16 @@ def _date(ts: int) -> str:
     return datetime.fromtimestamp(ts / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
 
 
+def _date_time(ts: Any) -> str:
+    if not isinstance(ts, (int, float)):
+        return "–"
+    return datetime.fromtimestamp(ts / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+
 def render_dashboard(metrics: dict, meta: dict, equity: list[float], ts: list[int],
                      decision: Decision | None = None, versions: list[dict] | None = None,
-                     learning: dict | None = None, title: str = "XAU/USD Quant System") -> str:
+                     learning: dict | None = None, title: str = "XAU/USD Quant System",
+                     status: dict | None = None) -> str:
     e = html.escape
     out: list[str] = [f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>{e(title)}</title>"
                       f"<meta name='viewport' content='width=device-width,initial-scale=1'><style>{CSS}</style></head>"
@@ -171,6 +178,21 @@ def render_dashboard(metrics: dict, meta: dict, equity: list[float], ts: list[in
             out.append(f"<tr><td><code>{e(v['version_id'])}</code></td><td><code>{e(str(v.get('parent_id') or '–'))}</code>"
                        f"</td><td>{e(v['status'])}</td><td>{e(str(v.get('reason') or '')[:400])}</td></tr>")
         out.append("</table>")
+
+    if status:
+        flags = [("Status", status.get("status")),
+                 ("Last closed bar (UTC)", _date_time(status.get("last_bar_ts"))),
+                 ("Data feed connected", "yes" if status.get("connected") else "NO: entries halted"),
+                 ("Data stale", "YES: entries halted" if status.get("stale") else "no"),
+                 ("Kill switch", "ACTIVE: entries halted" if status.get("kill_switch") else "off"),
+                 ("Open positions / pending orders", f"{status.get('open_positions', 0)} / {status.get('pending', 0)}"),
+                 ("Equity (mark to market)", _f(status.get("equity"), "{:,.2f}")),
+                 ("Last actions", "; ".join(status.get("actions") or []) or "none"),
+                 ("Recent risk events", "; ".join(status.get("risk_events") or []) or "none")]
+        out.append("<h2>Live status</h2><table>" + "".join(
+            f"<tr><th>{e(k)}</th><td>{e(str(v))}</td></tr>" for k, v in flags) + "</table>"
+            "<p class='muted'>Closed paper trades enter the statistics after their post-exit window "
+            "(horizon bars), so trade counts lag the equity curve.</p>")
 
     out.append("<h2>SELF-LEARNING REPORT</h2>")
     if not learning:

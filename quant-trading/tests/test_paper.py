@@ -92,3 +92,33 @@ def test_stale_data_blocks_entries():
     assert r.status == "stale"
     assert not any(a.startswith("ORDER") for a in r.actions)
     assert math.isfinite(r.equity)
+
+
+def test_stop_signal_during_shutdown_does_not_lose_trades():
+    import os
+    import signal
+
+    md = generate(900, seed=6)
+    feed = ReplayFeed(md, 820)
+    store = TradeStore()
+    pt = PaperTrader(P, feed, store, allow_synthetic=True)
+    from test_learning import trade
+    pt.awaiting.append((0, trade(-1.0)))  # a closed trade still waiting for its post-exit window
+    original = pt._flush_awaiting
+
+    def flush_with_second_signal(md_, force):
+        os.kill(os.getpid(), signal.SIGINT)  # PM2 tree-kill: second SIGINT arrives mid-shutdown
+        original(md_, force)
+
+    pt._flush_awaiting = flush_with_second_signal
+
+    def sleep(_):
+        raise KeyboardInterrupt  # first stop signal
+
+    before = signal.getsignal(signal.SIGINT)
+    try:
+        pt.run(poll_sec=0, sleep=sleep)  # must return normally
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert signal.getsignal(signal.SIGINT) is before  # handlers restored
+    assert len(store.trades()) == 1 and not pt.awaiting
