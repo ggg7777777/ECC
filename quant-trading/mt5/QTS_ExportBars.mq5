@@ -51,6 +51,6 @@ void OnStart()
      }
    FileClose(h);
    Alert("QTS: saved ", last, " H1 bars of ", _Symbol, " from ", TimeToString(rates[0].time),
-         " to ", TimeToString(rates[last - 1].time), ". Now run make_signals.bat");
+         " to ", TimeToString(rates[last - 1].time), ". Now run 2_make_signals.bat");
   }
 //+------------------------------------------------------------------+
