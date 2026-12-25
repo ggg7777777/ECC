@@ -234,11 +234,17 @@ def cmd_paper(args) -> None:
 
 def cmd_mt5_install(args) -> None:
     from qts.mt5 import bridge
+    source = Path(__file__).resolve().parent.parent / "mt5"
     root = Path(args.terminal_root) if args.terminal_root else bridge.terminal_root()
-    done = bridge.install(Path(__file__).resolve().parent.parent / "mt5", root)
+    done = bridge.install(source, root)
+    if not done and not args.terminal_root and sys.stdin.isatty():
+        print(f"MetaTrader 5 was not found in {root}.")
+        print("In MT5 click File > Open Data Folder, copy the path from the address bar and paste it here.")
+        root = Path(input("Path: ").strip().strip('"'))
+        done = bridge.install(source, root)
     if not done:
-        sys.exit(f"no MetaTrader 5 data folder under {root}. In MT5: File > Open Data Folder, "
-                 "then copy mt5\\*.mq5 by hand (README, section MT5)")
+        sys.exit(f"no MetaTrader 5 data folder (one with MQL5 inside) at {root}. Start MT5 once, or copy "
+                 f"the .mq5 files from {source} by hand (README, section MT5)")
     for path in done:
         print(f"copied {path}")
 
@@ -359,7 +365,7 @@ def build_parser() -> argparse.ArgumentParser:
     pp.set_defaults(func=cmd_paper)
 
     mi = sub.add_parser("mt5-install")
-    mi.add_argument("--terminal-root", help="default: %%APPDATA%%\\MetaQuotes\\Terminal")
+    mi.add_argument("--terminal-root", help="MT5 data folder (default: search %%APPDATA%%\\MetaQuotes\\Terminal)")
     mi.set_defaults(func=cmd_mt5_install)
 
     ms = sub.add_parser("mt5-signals")

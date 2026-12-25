@@ -13,8 +13,7 @@ if not exist ".venv\Scripts\python.exe" (
 ".venv\Scripts\python.exe" -m qts.cli mt5-install || goto failed
 echo.
 echo DONE. Next, in MetaTrader 5 press F4 and compile with F7:
-echo   Scripts\QTS_ExportBars.mq5 and Experts\QTS_Replay.mq5
-echo Then drag QTS_ExportBars onto the XAUUSD chart and run 2_make_signals.bat
+echo   Experts\QTS_XAUUSD.mq5 - then run it in the Strategy Tester. No other steps are needed.
 pause
 exit /b 0
 :failed

@@ -58,7 +58,12 @@ def test_install_copies_into_every_terminal(tmp_path, capsys):
     (tmp_path / "ABC" / "MQL5").mkdir(parents=True)
     main(["mt5-install", "--terminal-root", str(tmp_path)])
     assert (tmp_path / "ABC/MQL5/Experts/QTS_Replay.mq5").exists()
+    assert (tmp_path / "ABC/MQL5/Experts/QTS_XAUUSD.mq5").exists()
     assert (tmp_path / "ABC/MQL5/Scripts/QTS_ExportBars.mq5").exists()
+    for given in ("P", "P/MQL5"):        # a data folder pasted by the user, for example a portable MT5
+        (tmp_path / "P" / "MQL5").mkdir(parents=True, exist_ok=True)
+        main(["mt5-install", "--terminal-root", str(tmp_path / given)])
+        (tmp_path / "P/MQL5/Experts/QTS_Replay.mq5").unlink()
     with pytest.raises(SystemExit, match="no MetaTrader 5"):
         main(["mt5-install", "--terminal-root", str(tmp_path / "empty")])
 
@@ -90,11 +95,14 @@ def _compile(mq5: str, driver: str, out: Path) -> Path:
     """Translate the few MQL5-only constructs, then build with g++ against the shim."""
     src = (ROOT / "mt5" / mq5).read_text()
     src = re.sub(r"^#(property|include).*$", "", src, flags=re.M)
+    src = re.sub(r"^input group.*$", "", src, flags=re.M)
     src = re.sub(r"\b(\w+)(\s+)(\w+)\[\];", r"Arr<\1>\2\3;", src)
+    src = re.sub(r"(?:const )?(\w+) &(\w+)\[\]", r"Ref<\1> \2", src)
     src = re.sub(r"D'[^']*'", "0", src)
     cpp = out.with_suffix(".cpp")
     cpp.write_text(f'#include "{ROOT / "tests" / "mt5_shim.h"}"\n{src}\n{driver}')
-    r = subprocess.run(["g++", "-std=c++17", "-o", str(out), str(cpp)], capture_output=True, text=True)
+    r = subprocess.run(["g++", "-std=c++17", "-O2", "-fsanitize=bounds,undefined",
+                        "-fno-sanitize-recover=all", "-o", str(out), str(cpp)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     return out
 
@@ -164,3 +172,12 @@ def test_drawdown_stop_can_be_lifted_for_a_full_history_test(tmp_path, capsys):
         counts.append(len((tmp_path / "qts_signals.csv").read_text().splitlines()))
     assert "KILL SWITCH" in capsys.readouterr().out
     assert counts[1] > counts[0]
+
+
+def test_install_asks_for_the_folder_when_mt5_is_not_found(tmp_path, monkeypatch):
+    (tmp_path / "My MT5" / "MQL5").mkdir(parents=True)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "none"))
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda _: f'"{tmp_path / "My MT5"}"')
+    main(["mt5-install"])
+    assert (tmp_path / "My MT5/MQL5/Scripts/QTS_ExportBars.mq5").exists()

@@ -59,7 +59,15 @@ of such a run is marked SYNTHETIC.
 
 ## MT5 Strategy Tester
 
-MT5 cannot run Python in its tester, so the engine computes the orders first and an expert executes them.
+`mt5/QTS_XAUUSD.mq5` is the whole engine in one expert: no Python, no files. Copy it to `MQL5/Experts`, compile
+it (F7) and run it in the Strategy Tester on XAUUSD. It trains on the bars before the test start and retrains every
+250 bars on closed bars only. It needs 800 H1 bars before the first trade. It refuses to run outside the tester.
+`tests/test_mt5_native.py` checks its 107 features and its probabilities against the Python engine.
+Fills differ: MT5 uses the broker's prices, and small accounts fall back to the minimum lot (`InpMinLotMaxRisk`).
+
+### Replaying orders computed in Python
+
+MT5 cannot run Python in its tester, so here the engine computes the orders first and an expert executes them.
 Each decision uses only bars closed before it. The expert refuses to run outside the tester.
 
 1. `qts mt5-install` (or double-click `mt5/1_install.bat`) copies `mt5/*.mq5` into every MetaTrader 5 on the computer. In MetaEditor open
@@ -73,7 +81,7 @@ The engine stops for good after a 10% drawdown. To see the whole history anyway,
 in step 3 and set `InpMaxDrawdown` to 0 in the expert.
 
 The optimizer can only tune sizing and limits. To change the strategy, repeat step 3 with other `--params`.
-The `.mq5` files are tested through a C++ stand-in (`tests/mt5_shim.h`), not in MetaEditor.
+All `.mq5` files are tested through a C++ stand-in (`tests/mt5_shim.h`), not in MetaEditor.
 
 ## What it can and cannot see
 

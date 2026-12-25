@@ -141,10 +141,20 @@ def write_signals(signals: list[dict], path: str | Path) -> None:
 
 
 def install(source: Path, root: Path) -> list[Path]:
-    """Copy the script and the expert into every MT5 data folder under ``root``."""
+    """Copy the script and the expert into every MT5 data folder under ``root``.
+
+    ``root`` may also be one data folder (File > Open Data Folder in MT5) or its MQL5 subfolder.
+    """
+    if root.name.upper() == "MQL5" and root.is_dir():
+        folders = [root]
+    elif (root / "MQL5").is_dir():
+        folders = [root / "MQL5"]
+    else:
+        folders = sorted(root.glob("*/MQL5"))
     done = []
-    for mql in sorted(root.glob("*/MQL5")):
-        for name, sub in (("QTS_ExportBars.mq5", "Scripts"), ("QTS_Replay.mq5", "Experts")):
+    for mql in folders:
+        for name, sub in (("QTS_XAUUSD.mq5", "Experts"), ("QTS_ExportBars.mq5", "Scripts"),
+                          ("QTS_Replay.mq5", "Experts")):
             target = mql / sub / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((source / name).read_bytes())
