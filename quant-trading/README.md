@@ -57,6 +57,24 @@ OANDA_TOKEN=... qts paper --source oanda --use-active
 `qts backtest --synthetic 3000` runs the whole pipeline on generated data. Every output
 of such a run is marked SYNTHETIC.
 
+## MT5 Strategy Tester
+
+MT5 cannot run Python in its tester, so the engine computes the orders first and an expert executes them.
+Each decision uses only bars closed before it. The expert refuses to run outside the tester.
+
+1. `qts mt5-install` copies `mt5/*.mq5` into every MetaTrader 5 on the computer. In MetaEditor open
+   `Scripts/QTS_ExportBars.mq5` and `Experts/QTS_Replay.mq5` and press F7 on each.
+2. Drag `QTS_ExportBars` onto the XAUUSD chart: it saves the broker's H1 bars.
+3. `qts mt5-signals` (or double-click `mt5/make_signals.bat`) writes `qts_signals.csv` for the expert.
+4. Strategy Tester: expert `QTS_Replay`, XAUUSD, H1, "1 minute OHLC" or real ticks, the dates printed in step 3.
+   Do not use "Open prices only": stops and pre-weekend exits need prices inside the bar.
+
+The engine stops for good after a 10% drawdown. To see the whole history anyway, add `--no-drawdown-stop`
+in step 3 and set `InpMaxDrawdown` to 0 in the expert.
+
+The optimizer can only tune sizing and limits. To change the strategy, repeat step 3 with other `--params`.
+The `.mq5` files are tested through a C++ stand-in (`tests/mt5_shim.h`), not in MetaEditor.
+
 ## What it can and cannot see
 
 Spot XAU/USD is OTC, so **there is no public trade tape or order book**. Order-flow

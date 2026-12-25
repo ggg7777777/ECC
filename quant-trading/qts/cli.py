@@ -6,6 +6,8 @@
   learn      self-learning cycle (errors, patterns, candidates, validation, registry)
   dashboard  rebuild the HTML dashboard from the DB
   paper      paper trading on real data with simulated fills
+  mt5-install  copy the MT5 script and expert into every MetaTrader 5 found on this computer
+  mt5-signals  broker bars exported from MT5 -> walk-forward orders for the MT5 Strategy Tester
   live       refused: no broker adapter; prints the go-live checklist
 
 Every command that reads data prints whether that data is synthetic.
@@ -29,6 +31,7 @@ from qts.core.types import MarketData
 from qts.dashboard.report import render_dashboard
 from qts.data.csv_source import load_csv, save_csv
 from qts.data.synthetic import generate
+from qts.decision.engine import WARMUP
 from qts.learning.optimizer import StrategyOptimizer
 from qts.learning.registry import StrategyRegistry
 from qts.storage.db import TradeStore
@@ -67,7 +70,7 @@ def _load(args) -> MarketData:
 
 def _params(args, store: TradeStore | None = None) -> StrategyParams:
     if getattr(args, "params", None):
-        return StrategyParams.from_dict(json.loads(Path(args.params).read_text()))
+        return StrategyParams.from_dict(json.loads(Path(args.params).read_text(encoding="utf-8")))
     if store is not None and getattr(args, "use_active", False):
         act = StrategyRegistry(store).active()
         if act:
@@ -115,10 +118,11 @@ def cmd_backtest(args) -> None:
                                         "expectancy_r", "win_rate")}, indent=2, default=str))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "metrics.json").write_text(json.dumps({"metrics": m, "meta": res.meta}, indent=2, default=str))
+    (out / "metrics.json").write_text(json.dumps({"metrics": m, "meta": res.meta}, indent=2, default=str),
+                                     encoding="utf-8")
     page = render_dashboard(m, res.meta, list(res.equity), list(res.ts), res.decisions[-1] if res.decisions else None,
                             store.versions(), _latest(store, "self_learning"))
-    (out / "dashboard.html").write_text(page)
+    (out / "dashboard.html").write_text(page, encoding="utf-8")
     print(f"wrote {out / 'metrics.json'} and {out / 'dashboard.html'}")
 
 
@@ -198,7 +202,7 @@ def cmd_dashboard(args) -> None:
         page = _paper_page(store) if args.source == "paper" else _backtest_page(store)
         if page is not None:
             tmp = out.with_suffix(".tmp")
-            tmp.write_text(page)
+            tmp.write_text(page, encoding="utf-8")
             tmp.replace(out)  # atomic: a browser never reads a half-written page
             print(f"wrote {out}", flush=True)
         elif not args.every:
@@ -226,6 +230,56 @@ def cmd_paper(args) -> None:
         fetch = oanda_fetcher(OandaClient(token, env=args.oanda_env), gran, args.history_days)
     print("PAPER TRADING: real market data, simulated fills, no orders are sent anywhere.")
     PaperTrader(p, fetch, store, run_id=f"paper-{int(time.time())}").run(args.poll, args.steps)
+
+
+def cmd_mt5_install(args) -> None:
+    from qts.mt5 import bridge
+    root = Path(args.terminal_root) if args.terminal_root else bridge.terminal_root()
+    done = bridge.install(Path(__file__).resolve().parent.parent / "mt5", root)
+    if not done:
+        sys.exit(f"no MetaTrader 5 data folder under {root}. In MT5: File > Open Data Folder, "
+                 "then copy mt5\\*.mq5 by hand (README, section MT5)")
+    for path in done:
+        print(f"copied {path}")
+
+
+def cmd_mt5_signals(args) -> None:
+    from qts.mt5 import bridge
+    path = Path(args.bars) if args.bars else bridge.common_dir() / bridge.BARS_FILE
+    if not path.exists():
+        sys.exit(f"{path} not found: run the script QTS_ExportBars on the XAUUSD chart in MT5 first")
+    try:
+        bars = bridge.load_mt5_bars(path, args.server_tz)
+    except ValueError as e:
+        sys.exit(str(e))
+    md = bars.md
+    print(f"bars: {len(md)}, server time {bars.server_tz} ({bars.open_share:.1%} inside trading hours)")
+    p = _params(args, TradeStore(args.db))
+    first = WARMUP + p.min_train
+    if len(md) <= first + p.horizon:
+        sys.exit(f"{len(md)} bars are too few: the first {first} only train the model. Export a longer history")
+    print("computing walk-forward decisions, this takes a while...", flush=True)
+    # research only: 1.0 lets the test cover the whole history; the expert has its own InpMaxDrawdown
+    risk = RiskConfig(max_drawdown=1.0) if args.no_drawdown_stop else RiskConfig()
+    res = Backtester(p, CostModel(), risk, run_id="mt5").run(prepare(md, p))
+    signals = bridge.build_signals(bars, res, p.horizon, risk.flat_before_weekend)
+    out = Path(args.out) if args.out else path.with_name(bridge.SIGNALS_FILE)
+    bridge.write_signals(signals, out)
+    print(f"saved {len(signals)} orders to {out}")
+    if signals:
+        print(f"last order: {signals[-1]['entry_text']} (server time)")
+    for event in res.meta["risk_events"]:
+        if "kill switch" in event.lower():
+            print(f"NOTE: {event}: no orders after that point")
+    if signals:
+        m = res.metrics
+        print("same orders in the Python simulator (simulated, not real trading): "
+              f"return {m['return_pct']:.2%}, profit factor {m['profit_factor']:.2f}, "
+              f"max drawdown {m['max_drawdown']:.2%}")
+        print(f"in the MT5 Strategy Tester set the dates from {signals[0]['entry_text'][:10]} "
+              f"to {signals[-1]['entry_text'][:10]} or later")
+    else:
+        print("the engine found no trade that passed its filters on this history")
 
 
 def cmd_live(_args) -> None:
@@ -303,6 +357,21 @@ def build_parser() -> argparse.ArgumentParser:
     pp.add_argument("--use-active", action="store_true")
     pp.add_argument("--oanda-env", choices=["practice", "live"], default="practice")
     pp.set_defaults(func=cmd_paper)
+
+    mi = sub.add_parser("mt5-install")
+    mi.add_argument("--terminal-root", help="default: %%APPDATA%%\\MetaQuotes\\Terminal")
+    mi.set_defaults(func=cmd_mt5_install)
+
+    ms = sub.add_parser("mt5-signals")
+    ms.add_argument("--bars", help="default: qts_bars.csv in the MT5 common folder")
+    ms.add_argument("--out", help="default: qts_signals.csv next to the bars")
+    ms.add_argument("--server-tz", default="auto", help="auto, ny+7, eet or utc+N")
+    ms.add_argument("--db", default="qts.sqlite")
+    ms.add_argument("--params", help="JSON file with StrategyParams")
+    ms.add_argument("--use-active", action="store_true")
+    ms.add_argument("--no-drawdown-stop", action="store_true",
+                    help="keep producing orders after the 10%% drawdown kill switch (to test the whole history)")
+    ms.set_defaults(func=cmd_mt5_signals)
 
     li = sub.add_parser("live")
     li.set_defaults(func=cmd_live)
